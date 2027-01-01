@@ -23,7 +23,7 @@ public sealed class DeviceListOrderingTests
         var ordered = DeviceListOrdering.Order([offline, phoneB, gateway, phoneA, alpha]);
 
         Assert.Equal(
-            [alpha, phoneA, phoneB, gateway, offline],
+            new[] { alpha, phoneA, phoneB, gateway, offline },
             ordered);
     }
 

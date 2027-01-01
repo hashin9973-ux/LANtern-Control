@@ -155,12 +155,12 @@ public sealed class DeviceViewModelComparer : IComparer<DeviceViewModel>, ICompa
 
     int IComparer.Compare(object? left, object? right)
     {
-        if (left is not null and not DeviceViewModel)
+        if (left is not null && left is not DeviceViewModel)
         {
             throw new ArgumentException("Values must be DeviceViewModel instances.", nameof(left));
         }
 
-        if (right is not null and not DeviceViewModel)
+        if (right is not null && right is not DeviceViewModel)
         {
             throw new ArgumentException("Values must be DeviceViewModel instances.", nameof(right));
         }

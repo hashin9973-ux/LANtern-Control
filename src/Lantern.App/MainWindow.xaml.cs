@@ -1788,7 +1788,8 @@ public partial class MainWindow : Window
         if (eventArgs.PropertyName is
             nameof(DeviceViewModel.IsOnline) or
             nameof(DeviceViewModel.IsProtected) or
-            nameof(DeviceViewModel.DisplayName))
+            nameof(DeviceViewModel.DisplayName) or
+            nameof(DeviceViewModel.DeviceKey))
         {
             deviceViewSortDirty = true;
         }
