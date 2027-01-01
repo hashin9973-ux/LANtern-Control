@@ -226,7 +226,8 @@ public sealed class DeviceViewModelTests
 
                     var sidebarVersion = Assert.IsType<TextBlock>(
                         window.FindName("SidebarVersionText"));
-                    Assert.Equal("v0.1.20", sidebarVersion.Text);
+                    var assemblyVersion = typeof(MainWindow).Assembly.GetName().Version ?? new Version();
+                    Assert.Equal($"v{assemblyVersion.ToString(3)}", sidebarVersion.Text);
                     var listLayoutGrid = Assert.IsType<DataGrid>(window.FindName("DeviceGrid"));
                     Assert.True(
                         double.IsPositiveInfinity(listLayoutGrid.MaxHeight),
