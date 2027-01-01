@@ -257,12 +257,17 @@ public sealed class DeviceViewModel : INotifyPropertyChanged
 
     public void Update(DeviceSnapshot snapshot, string? alias)
     {
+        var previousDeviceKey = DeviceKey;
         var nextHasMacAddress = snapshot.HasMacAddress;
         HasMacAddress = nextHasMacAddress;
         MacKey = nextHasMacAddress ? snapshot.MacAddress.ToString() : string.Empty;
         MacAddress = nextHasMacAddress ? FormatMac(MacKey) : "MAC unavailable";
         IpAddress = snapshot.IpAddress.ToString();
-        OnPropertyChanged(nameof(DeviceKey));
+        if (!string.Equals(previousDeviceKey, DeviceKey, StringComparison.OrdinalIgnoreCase))
+        {
+            OnPropertyChanged(nameof(DeviceKey));
+        }
+
         NotifyAutomationIdsChanged();
         if (this.alias is null && !string.IsNullOrWhiteSpace(alias))
         {

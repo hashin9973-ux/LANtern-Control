@@ -638,6 +638,40 @@ public sealed class DeviceViewModelTests
     }
 
     [Fact]
+    public void Update_NotifiesDeviceKeyOnlyWhenAnIpOnlyIdentityActuallyChanges()
+    {
+        var now = DateTimeOffset.Parse("2027-01-01T12:00:00Z");
+        var viewModel = new DeviceViewModel(_ => Task.CompletedTask);
+        var firstSnapshot = new DeviceSnapshot(
+            PhysicalAddress.None,
+            IPAddress.Parse("192.168.31.20"),
+            "Inventory device",
+            now,
+            now,
+            0,
+            0);
+        viewModel.Initialize(firstSnapshot, null, false, "Online");
+
+        var keyNotifications = 0;
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(DeviceViewModel.DeviceKey))
+            {
+                keyNotifications++;
+            }
+        };
+
+        viewModel.Update(firstSnapshot, null);
+        Assert.Equal(0, keyNotifications);
+
+        var changedSnapshot = firstSnapshot with { IpAddress = IPAddress.Parse("192.168.31.21") };
+        viewModel.Update(changedSnapshot, null);
+
+        Assert.Equal(1, keyNotifications);
+        Assert.Equal("ip:192.168.31.21", viewModel.DeviceKey);
+    }
+
+    [Fact]
     public void SetPresence_ShowsOfflineWithoutDiscardingTheDevice()
     {
         var now = DateTimeOffset.Parse("2026-08-01T12:00:00Z");
