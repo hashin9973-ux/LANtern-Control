@@ -55,6 +55,8 @@ public partial class MainWindow : Window
     private bool scriptEditorDirty;
     private readonly Dictionary<string, DeviceViewModel> deviceIndex =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> domainRuleDeviceNames =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DeviceActivityViewModel> websiteActivityIndex =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DeviceActivityGroupViewModel> websiteActivityGroupIndex =
@@ -68,6 +70,7 @@ public partial class MainWindow : Window
     private bool operationInProgress;
     private bool closeAfterStop;
     private bool settingsDirty;
+    private bool deviceViewSortDirty;
 
     public string VersionText =>
         $"v{(typeof(MainWindow).Assembly.GetName().Version ?? new Version()).ToString(3)}";
@@ -104,10 +107,12 @@ public partial class MainWindow : Window
         Closing += MainWindow_OnClosing;
 
         var view = CollectionViewSource.GetDefaultView(Devices);
-        view.SortDescriptions.Add(
-            new SortDescription(nameof(DeviceViewModel.IsProtected), ListSortDirection.Ascending));
-        view.SortDescriptions.Add(
-            new SortDescription(nameof(DeviceViewModel.DisplayName), ListSortDirection.Ascending));
+        if (view is not ListCollectionView deviceListView)
+        {
+            throw new InvalidOperationException("The Windows device list requires a ListCollectionView.");
+        }
+
+        deviceListView.CustomSort = DeviceListOrdering.Comparer;
 
         var activityView = CollectionViewSource.GetDefaultView(WebsiteActivity);
         activityView.SortDescriptions.Add(
@@ -1591,30 +1596,33 @@ public partial class MainWindow : Window
         var available = Devices
             .Where(device => device.CanControl && device.IsOnline)
             .ToArray();
-        foreach (var stale in DomainRuleDevices
-                     .Where(device => !available.Contains(device))
-                     .ToArray())
-        {
-            DomainRuleDevices.Remove(stale);
-        }
+        DeviceListMembership.Synchronize(DomainRuleDevices, available);
 
+        domainRuleDeviceNames.Clear();
         foreach (var device in available)
         {
-            if (!DomainRuleDevices.Contains(device))
-            {
-                DomainRuleDevices.Add(device);
-            }
+            domainRuleDeviceNames[device.MacKey] = device.DisplayName;
+        }
 
-            foreach (var rule in DomainRules.Where(rule =>
-                         rule.MacKey.Equals(device.MacKey, StringComparison.OrdinalIgnoreCase)))
+        var domainRulesChanged = false;
+        foreach (var rule in DomainRules)
+        {
+            if (domainRuleDeviceNames.TryGetValue(rule.MacKey, out var deviceName) &&
+                !string.Equals(rule.DeviceName, deviceName, StringComparison.Ordinal))
             {
-                rule.UpdateDeviceName(device.DisplayName);
+                rule.UpdateDeviceName(deviceName);
+                domainRulesChanged = true;
             }
+        }
 
-            foreach (var preset in DomainPresetRules.Where(preset =>
-                         preset.MacKey.Equals(device.MacKey, StringComparison.OrdinalIgnoreCase)))
+        var domainPresetsChanged = false;
+        foreach (var preset in DomainPresetRules)
+        {
+            if (domainRuleDeviceNames.TryGetValue(preset.MacKey, out var deviceName) &&
+                !string.Equals(preset.DeviceName, deviceName, StringComparison.Ordinal))
             {
-                preset.UpdateDeviceName(device.DisplayName);
+                preset.UpdateDeviceName(deviceName);
+                domainPresetsChanged = true;
             }
         }
 
@@ -1628,9 +1636,15 @@ public partial class MainWindow : Window
             DomainPresetDeviceSelector.SelectedIndex = 0;
         }
 
-        CollectionViewSource.GetDefaultView(DomainRuleDevices).Refresh();
-        CollectionViewSource.GetDefaultView(DomainPresetRules).Refresh();
-        CollectionViewSource.GetDefaultView(DomainRules).Refresh();
+        if (domainRulesChanged)
+        {
+            CollectionViewSource.GetDefaultView(DomainRules).Refresh();
+        }
+
+        if (domainPresetsChanged)
+        {
+            CollectionViewSource.GetDefaultView(DomainPresetRules).Refresh();
+        }
     }
 
     private void AdapterSelector_OnSelectionChanged(object sender, SelectionChangedEventArgs eventArgs)
@@ -1742,15 +1756,16 @@ public partial class MainWindow : Window
                         : snapshot.HasMacAddress
                             ? "Online"
                             : "MAC unavailable — inventory only");
+                viewModel.SetPresence(presence == DevicePresence.Online);
+                viewModel.PropertyChanged += DeviceViewModel_OnPropertyChanged;
                 deviceIndex[key] = viewModel;
                 Devices.Add(viewModel);
             }
             else
             {
                 viewModel.Update(snapshot, preferences?.Alias);
+                viewModel.SetPresence(presence == DevicePresence.Online);
             }
-
-            viewModel.SetPresence(presence == DevicePresence.Online);
         }
 
         if (canMutateView)
@@ -1759,11 +1774,16 @@ public partial class MainWindow : Window
                          .Where(device => !visibleKeys.Contains(device.DeviceKey))
                          .ToArray())
             {
+                stale.PropertyChanged -= DeviceViewModel_OnPropertyChanged;
                 deviceIndex.Remove(stale.DeviceKey);
                 Devices.Remove(stale);
             }
 
-            view.Refresh();
+            if (deviceViewSortDirty)
+            {
+                view.Refresh();
+                deviceViewSortDirty = false;
+            }
         }
 
         SyncWebsiteActivityGroups();
@@ -1772,6 +1792,18 @@ public partial class MainWindow : Window
         RefreshEngineHealthDisplay();
         EmptyState.Visibility = Devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DeviceCountText.Text = $"{Devices.Count} device{(Devices.Count == 1 ? string.Empty : "s")}";
+    }
+
+    private void DeviceViewModel_OnPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
+    {
+        if (eventArgs.PropertyName is
+            nameof(DeviceViewModel.IsOnline) or
+            nameof(DeviceViewModel.IsProtected) or
+            nameof(DeviceViewModel.DisplayName) or
+            nameof(DeviceViewModel.DeviceKey))
+        {
+            deviceViewSortDirty = true;
+        }
     }
 
     private async Task OnDeviceRuleChangedAsync(DeviceViewModel device, bool forceApply)

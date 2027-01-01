@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -51,6 +52,7 @@ public partial class MainWindow : Window
     private DateTimeOffset? startedAt;
     private bool closingAfterRestore;
     private bool busy;
+    private bool deviceListSortDirty;
 
     public string VersionText =>
         $"v{(typeof(MainWindow).Assembly.GetName().Version ?? new Version()).ToString(3)} beta";
@@ -305,15 +307,12 @@ public partial class MainWindow : Window
             .Where(snapshot => IsGateway(snapshot) ||
                 snapshot.LastSeen == DateTimeOffset.MinValue ||
                 now - snapshot.LastSeen <= OfflineRetention)
-            .OrderBy(snapshot => IsGateway(snapshot) ? 1 : 0)
-            .ThenBy(snapshot => Ipv4SortKey(snapshot.IpAddress))
             .ToArray();
 
-        var visibleKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visibleDevices = new List<DeviceViewModel>(snapshots.Length);
         foreach (var snapshot in snapshots)
         {
             var macKey = TrafficPolicy.NormalizeMac(snapshot.MacAddress.ToString());
-            visibleKeys.Add(macKey);
             settings.Devices.TryGetValue(macKey, out var preferences);
             if (!IsGateway(snapshot))
             {
@@ -326,6 +325,10 @@ public partial class MainWindow : Window
                 }
             }
 
+            var presence = IsGateway(snapshot)
+                ? DevicePresence.Online
+                : DevicePresencePolicy.Classify(snapshot.LastSeen, now);
+
             if (!devicesByMac.TryGetValue(macKey, out var device))
             {
                 device = new DeviceViewModel(OnDeviceRuleChangedAsync);
@@ -334,21 +337,25 @@ public partial class MainWindow : Window
                     preferences,
                     IsProtected(snapshot),
                     IsGateway(snapshot) ? "Gateway — protected" : "This computer — protected");
+                device.SetPresence(presence == DevicePresence.Online);
+                device.PropertyChanged += DeviceViewModel_OnPropertyChanged;
                 devicesByMac[macKey] = device;
+                deviceListSortDirty = true;
             }
             else
             {
                 device.Update(snapshot, preferences?.Alias);
+                device.SetPresence(presence == DevicePresence.Online);
             }
 
-            var presence = IsGateway(snapshot)
-                ? DevicePresence.Online
-                : DevicePresencePolicy.Classify(snapshot.LastSeen, now);
-            device.SetPresence(presence == DevicePresence.Online);
+            visibleDevices.Add(device);
         }
 
-        SyncDevices(snapshots.Select(snapshot =>
-            devicesByMac[TrafficPolicy.NormalizeMac(snapshot.MacAddress.ToString())]).ToArray());
+        if (deviceListSortDirty || Devices.Count != visibleDevices.Count)
+        {
+            SyncDevices(DeviceListOrdering.Order(visibleDevices));
+            deviceListSortDirty = false;
+        }
         SyncWebsiteActivityGroups();
         SyncDomainRuleDevices();
         UpdateActivityIdentities();
@@ -382,29 +389,20 @@ public partial class MainWindow : Window
             : "Idle";
     }
 
-    private void SyncDevices(IReadOnlyList<DeviceViewModel> ordered)
+    private void DeviceViewModel_OnPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
     {
-        for (var index = Devices.Count - 1; index >= 0; index--)
+        if (eventArgs.PropertyName is
+            nameof(DeviceViewModel.IsOnline) or
+            nameof(DeviceViewModel.IsProtected) or
+            nameof(DeviceViewModel.DisplayName) or
+            nameof(DeviceViewModel.DeviceKey))
         {
-            if (!ordered.Contains(Devices[index]))
-            {
-                Devices.RemoveAt(index);
-            }
-        }
-
-        for (var target = 0; target < ordered.Count; target++)
-        {
-            var current = Devices.IndexOf(ordered[target]);
-            if (current < 0)
-            {
-                Devices.Insert(target, ordered[target]);
-            }
-            else if (current != target)
-            {
-                Devices.Move(current, target);
-            }
+            deviceListSortDirty = true;
         }
     }
+
+    private void SyncDevices(IReadOnlyList<DeviceViewModel> ordered) =>
+        DeviceListOrdering.Synchronize(Devices, ordered);
 
     private async Task OnDeviceRuleChangedAsync(DeviceViewModel device)
     {
@@ -748,21 +746,7 @@ public partial class MainWindow : Window
     private void SyncDomainRuleDevices()
     {
         var candidates = Devices.Where(device => device.CanControl).ToArray();
-        for (var index = DomainRuleDevices.Count - 1; index >= 0; index--)
-        {
-            if (!candidates.Contains(DomainRuleDevices[index]))
-            {
-                DomainRuleDevices.RemoveAt(index);
-            }
-        }
-
-        foreach (var candidate in candidates)
-        {
-            if (!DomainRuleDevices.Contains(candidate))
-            {
-                DomainRuleDevices.Add(candidate);
-            }
-        }
+        DeviceListMembership.Synchronize(DomainRuleDevices, candidates);
 
         if (RuleDeviceSelector.SelectedIndex < 0 && DomainRuleDevices.Count > 0)
         {

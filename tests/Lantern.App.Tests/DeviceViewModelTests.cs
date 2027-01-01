@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.CompilerServices;
@@ -225,7 +226,8 @@ public sealed class DeviceViewModelTests
 
                     var sidebarVersion = Assert.IsType<TextBlock>(
                         window.FindName("SidebarVersionText"));
-                    Assert.Equal("v0.1.20", sidebarVersion.Text);
+                    var assemblyVersion = typeof(MainWindow).Assembly.GetName().Version ?? new Version();
+                    Assert.Equal($"v{assemblyVersion.ToString(3)}", sidebarVersion.Text);
                     var listLayoutGrid = Assert.IsType<DataGrid>(window.FindName("DeviceGrid"));
                     Assert.True(
                         double.IsPositiveInfinity(listLayoutGrid.MaxHeight),
@@ -443,7 +445,8 @@ public sealed class DeviceViewModelTests
                         string ip,
                         string name,
                         double download,
-                        bool isGateway)
+                        bool isGateway,
+                        bool isOnline = true)
                     {
                         var snapshot = new DeviceSnapshot(
                             PhysicalAddress.Parse(mac),
@@ -459,6 +462,7 @@ public sealed class DeviceViewModelTests
                             null,
                             isGateway,
                             isGateway ? "Gateway — protected" : "Online");
+                        device.SetPresence(isOnline);
                         return device;
                     }
 
@@ -480,14 +484,28 @@ public sealed class DeviceViewModelTests
                         "Phone A",
                         1_000,
                         false);
+                    var offlineTablet = CreateDevice(
+                        "AABBCCDDEE99",
+                        "192.168.31.214",
+                        "Offline Tablet",
+                        0,
+                        false,
+                        isOnline: false);
                     window.Devices.Add(phoneB);
                     window.Devices.Add(gateway);
                     window.Devices.Add(phoneA);
+                    window.Devices.Add(offlineTablet);
 
                     var deviceView = CollectionViewSource.GetDefaultView(window.Devices);
                     deviceView.Refresh();
                     Assert.Equal(
-                        new[] { "Phone A", "Phone B", "Gateway" },
+                        new[] { "Phone A", "Phone B", "Gateway", "Offline Tablet" },
+                        deviceView.Cast<DeviceViewModel>().Select(device => device.DisplayName));
+
+                    phoneB.SetPresence(false);
+                    deviceView.Refresh();
+                    Assert.Equal(
+                        new[] { "Phone A", "Gateway", "Offline Tablet", "Phone B" },
                         deviceView.Cast<DeviceViewModel>().Select(device => device.DisplayName));
 
                     phoneB.Update(
@@ -502,8 +520,100 @@ public sealed class DeviceViewModelTests
                         null);
                     deviceView.Refresh();
                     Assert.Equal(
-                        new[] { "Phone A", "Phone B", "Gateway" },
+                        new[] { "Phone A", "Gateway", "Offline Tablet", "Phone B" },
                         deviceView.Cast<DeviceViewModel>().Select(device => device.DisplayName));
+
+                    // Verify the domain-rule views refresh only when their
+                    // device-name sort key actually changes.
+                    phoneB.SetPresence(true);
+                    window.DomainRules.Add(new DomainRuleViewModel(
+                        phoneB.MacKey,
+                        phoneB.DisplayName,
+                        "phone-b.example"));
+                    window.DomainRules.Add(new DomainRuleViewModel(
+                        phoneA.MacKey,
+                        phoneA.DisplayName,
+                        "phone-a.example"));
+                    window.DomainPresetRules.Add(new DomainPresetRuleViewModel(
+                        phoneB.MacKey,
+                        phoneB.DisplayName,
+                        "YouTube",
+                        ["youtube.com"]));
+                    window.DomainPresetRules.Add(new DomainPresetRuleViewModel(
+                        phoneA.MacKey,
+                        phoneA.DisplayName,
+                        "Instagram",
+                        ["instagram.com"]));
+
+                    var syncDomainRules = typeof(MainWindow).GetMethod(
+                        "SyncDomainRuleDevices",
+                        System.Reflection.BindingFlags.Instance |
+                        System.Reflection.BindingFlags.NonPublic);
+                    Assert.NotNull(syncDomainRules);
+                    syncDomainRules.Invoke(window, null);
+
+                    var domainRuleView = CollectionViewSource.GetDefaultView(window.DomainRules);
+                    var domainPresetView = CollectionViewSource.GetDefaultView(window.DomainPresetRules);
+                    domainRuleView.Refresh();
+                    domainPresetView.Refresh();
+                    Assert.Equal(
+                        new[] { "Phone A", "Phone B" },
+                        domainRuleView.Cast<DomainRuleViewModel>().Select(rule => rule.DeviceName));
+                    Assert.Equal(
+                        new[] { "Phone A", "Phone B" },
+                        domainPresetView.Cast<DomainPresetRuleViewModel>().Select(preset => preset.DeviceName));
+
+                    var domainRuleResets = 0;
+                    var domainPresetResets = 0;
+                    var selectorChanges = 0;
+                    domainRuleView.CollectionChanged += (_, args) =>
+                    {
+                        if (args.Action == NotifyCollectionChangedAction.Reset)
+                        {
+                            domainRuleResets++;
+                        }
+                    };
+                    domainPresetView.CollectionChanged += (_, args) =>
+                    {
+                        if (args.Action == NotifyCollectionChangedAction.Reset)
+                        {
+                            domainPresetResets++;
+                        }
+                    };
+                    window.DomainRuleDevices.CollectionChanged += (_, _) => selectorChanges++;
+
+                    syncDomainRules.Invoke(window, null);
+                    syncDomainRules.Invoke(window, null);
+                    Assert.Equal(0, domainRuleResets);
+                    Assert.Equal(0, domainPresetResets);
+                    Assert.Equal(0, selectorChanges);
+
+                    phoneB.Update(
+                        new DeviceSnapshot(
+                            PhysicalAddress.Parse("0E4F69CCE4F0"),
+                            IPAddress.Parse("192.168.31.213"),
+                            "Zulu",
+                            now,
+                            now,
+                            50_000,
+                            0),
+                        null);
+                    syncDomainRules.Invoke(window, null);
+
+                    Assert.Equal(1, domainRuleResets);
+                    Assert.Equal(1, domainPresetResets);
+                    Assert.Equal(0, selectorChanges);
+                    Assert.Equal(
+                        new[] { "Phone A", "Zulu" },
+                        domainRuleView.Cast<DomainRuleViewModel>().Select(rule => rule.DeviceName));
+                    Assert.Equal(
+                        new[] { "Phone A", "Zulu" },
+                        domainPresetView.Cast<DomainPresetRuleViewModel>().Select(preset => preset.DeviceName));
+
+                    syncDomainRules.Invoke(window, null);
+                    Assert.Equal(1, domainRuleResets);
+                    Assert.Equal(1, domainPresetResets);
+                    Assert.Equal(0, selectorChanges);
 
                     var topStatus = Assert.IsType<TextBlock>(window.FindName("TopStatusText"));
                     var uptime = Assert.IsType<TextBlock>(window.FindName("UptimeText"));
@@ -619,6 +729,40 @@ public sealed class DeviceViewModelTests
         Assert.Equal("Omar's phone", viewModel.Alias);
         Assert.Equal("Omar's phone", viewModel.DisplayName);
         Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public void Update_NotifiesDeviceKeyOnlyWhenAnIpOnlyIdentityActuallyChanges()
+    {
+        var now = DateTimeOffset.Parse("2027-01-01T12:00:00Z");
+        var viewModel = new DeviceViewModel(_ => Task.CompletedTask);
+        var firstSnapshot = new DeviceSnapshot(
+            PhysicalAddress.None,
+            IPAddress.Parse("192.168.31.20"),
+            "Inventory device",
+            now,
+            now,
+            0,
+            0);
+        viewModel.Initialize(firstSnapshot, null, false, "Online");
+
+        var keyNotifications = 0;
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(DeviceViewModel.DeviceKey))
+            {
+                keyNotifications++;
+            }
+        };
+
+        viewModel.Update(firstSnapshot, null);
+        Assert.Equal(0, keyNotifications);
+
+        var changedSnapshot = firstSnapshot with { IpAddress = IPAddress.Parse("192.168.31.21") };
+        viewModel.Update(changedSnapshot, null);
+
+        Assert.Equal(1, keyNotifications);
+        Assert.Equal("ip:192.168.31.21", viewModel.DeviceKey);
     }
 
     [Fact]
