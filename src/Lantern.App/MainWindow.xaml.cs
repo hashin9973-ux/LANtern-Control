@@ -55,6 +55,8 @@ public partial class MainWindow : Window
     private bool scriptEditorDirty;
     private readonly Dictionary<string, DeviceViewModel> deviceIndex =
         new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> domainRuleDeviceNames =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DeviceActivityViewModel> websiteActivityIndex =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DeviceActivityGroupViewModel> websiteActivityGroupIndex =
@@ -1596,16 +1598,16 @@ public partial class MainWindow : Window
             .ToArray();
         DeviceListMembership.Synchronize(DomainRuleDevices, available);
 
-        var availableNamesByMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        domainRuleDeviceNames.Clear();
         foreach (var device in available)
         {
-            availableNamesByMac[device.MacKey] = device.DisplayName;
+            domainRuleDeviceNames[device.MacKey] = device.DisplayName;
         }
 
         var domainRulesChanged = false;
         foreach (var rule in DomainRules)
         {
-            if (availableNamesByMac.TryGetValue(rule.MacKey, out var deviceName) &&
+            if (domainRuleDeviceNames.TryGetValue(rule.MacKey, out var deviceName) &&
                 !string.Equals(rule.DeviceName, deviceName, StringComparison.Ordinal))
             {
                 rule.UpdateDeviceName(deviceName);
@@ -1616,7 +1618,7 @@ public partial class MainWindow : Window
         var domainPresetsChanged = false;
         foreach (var preset in DomainPresetRules)
         {
-            if (availableNamesByMac.TryGetValue(preset.MacKey, out var deviceName) &&
+            if (domainRuleDeviceNames.TryGetValue(preset.MacKey, out var deviceName) &&
                 !string.Equals(preset.DeviceName, deviceName, StringComparison.Ordinal))
             {
                 preset.UpdateDeviceName(deviceName);

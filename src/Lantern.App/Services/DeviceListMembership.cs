@@ -20,21 +20,12 @@ public static class DeviceListMembership
         ArgumentNullException.ThrowIfNull(collection);
         ArgumentNullException.ThrowIfNull(desired);
 
-        var required = new HashSet<DeviceViewModel>(desired);
-        var existing = new HashSet<DeviceViewModel>();
-        var alreadyMatches = collection.All(device =>
-            required.Contains(device) && existing.Add(device));
-        if (alreadyMatches && existing.Count == required.Count)
-        {
-            return false;
-        }
-
-        existing.Clear();
+        var missing = new HashSet<DeviceViewModel>(desired);
         var changed = false;
         for (var index = 0; index < collection.Count;)
         {
             var device = collection[index];
-            if (!required.Contains(device) || !existing.Add(device))
+            if (!missing.Remove(device))
             {
                 collection.RemoveAt(index);
                 changed = true;
@@ -46,7 +37,7 @@ public static class DeviceListMembership
 
         foreach (var device in desired)
         {
-            if (existing.Add(device))
+            if (missing.Remove(device))
             {
                 collection.Add(device);
                 changed = true;
