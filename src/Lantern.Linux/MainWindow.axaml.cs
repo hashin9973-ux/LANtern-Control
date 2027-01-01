@@ -746,21 +746,7 @@ public partial class MainWindow : Window
     private void SyncDomainRuleDevices()
     {
         var candidates = Devices.Where(device => device.CanControl).ToArray();
-        for (var index = DomainRuleDevices.Count - 1; index >= 0; index--)
-        {
-            if (!candidates.Contains(DomainRuleDevices[index]))
-            {
-                DomainRuleDevices.RemoveAt(index);
-            }
-        }
-
-        foreach (var candidate in candidates)
-        {
-            if (!DomainRuleDevices.Contains(candidate))
-            {
-                DomainRuleDevices.Add(candidate);
-            }
-        }
+        DeviceListMembership.Synchronize(DomainRuleDevices, candidates);
 
         if (RuleDeviceSelector.SelectedIndex < 0 && DomainRuleDevices.Count > 0)
         {

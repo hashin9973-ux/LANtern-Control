@@ -182,6 +182,96 @@ public sealed class LinuxMainWindowTests
     }
 
     [AvaloniaFact]
+    public void SyncDomainRuleDevices_IncludesOfflineControllableDevicesAndPreservesOrder()
+    {
+        var window = new MainWindow(demoMode: true);
+        var now = DateTimeOffset.UtcNow;
+
+        DeviceViewModel CreateDevice(
+            PhysicalAddress mac,
+            string ip,
+            string name,
+            bool isProtected,
+            bool isOnline)
+        {
+            var device = new DeviceViewModel(_ => Task.CompletedTask);
+            device.Initialize(
+                new DeviceSnapshot(mac, IPAddress.Parse(ip), name, now, now, 0, 0),
+                null,
+                isProtected,
+                isProtected ? "Protected" : "Online");
+            device.SetPresence(isOnline);
+            return device;
+        }
+
+        var online = CreateDevice(
+            PhysicalAddress.Parse("AABBCCDDEE01"),
+            "192.168.31.21",
+            "Online phone",
+            isProtected: false,
+            isOnline: true);
+        var offline = CreateDevice(
+            PhysicalAddress.Parse("AABBCCDDEE02"),
+            "192.168.31.22",
+            "Offline tablet",
+            isProtected: false,
+            isOnline: false);
+        var gateway = CreateDevice(
+            PhysicalAddress.Parse("AABBCCDDEE03"),
+            "192.168.31.1",
+            "Gateway",
+            isProtected: true,
+            isOnline: true);
+        var inventory = CreateDevice(
+            PhysicalAddress.None,
+            "192.168.31.49",
+            "IP inventory",
+            isProtected: false,
+            isOnline: true);
+
+        window.Devices.Add(online);
+        window.Devices.Add(offline);
+        window.Devices.Add(gateway);
+        window.Devices.Add(inventory);
+
+        var sync = typeof(MainWindow).GetMethod(
+            "SyncDomainRuleDevices",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(sync);
+        sync.Invoke(window, null);
+
+        Assert.Equal(new[] { online, offline }, window.DomainRuleDevices);
+        var selector = Assert.IsType<ComboBox>(window.FindControl<ComboBox>("RuleDeviceSelector"));
+        Assert.Equal(0, selector.SelectedIndex);
+
+        window.Devices.Move(0, 1);
+        sync.Invoke(window, null);
+        Assert.Equal(new[] { online, offline }, window.DomainRuleDevices);
+
+        var selectorChanges = 0;
+        window.DomainRuleDevices.CollectionChanged += (_, _) => selectorChanges++;
+        sync.Invoke(window, null);
+        Assert.Equal(0, selectorChanges);
+
+        window.Devices.Remove(online);
+        var newerOffline = CreateDevice(
+            PhysicalAddress.Parse("AABBCCDDEE04"),
+            "192.168.31.24",
+            "New offline device",
+            isProtected: false,
+            isOnline: false);
+        window.Devices.Add(newerOffline);
+        sync.Invoke(window, null);
+
+        Assert.Equal(new[] { offline, newerOffline }, window.DomainRuleDevices);
+        Assert.DoesNotContain(gateway, window.DomainRuleDevices);
+        Assert.DoesNotContain(inventory, window.DomainRuleDevices);
+        Assert.Equal(2, selectorChanges);
+
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public void DemoWindow_OpensWithDevicesActivityAndRules()
     {
         var window = new MainWindow(demoMode: true);

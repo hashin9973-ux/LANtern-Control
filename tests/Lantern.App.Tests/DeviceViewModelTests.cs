@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Runtime.CompilerServices;
@@ -545,6 +546,156 @@ public sealed class DeviceViewModelTests
                     Assert.False(refreshTimer.IsEnabled);
                     Assert.Equal(Visibility.Visible, Assert.IsType<Button>(window.FindName("StartButton")).Visibility);
                     Assert.Equal(Visibility.Collapsed, Assert.IsType<Button>(window.FindName("StopButton")).Visibility);
+
+                    window.Close();
+                }
+                catch (Exception exception)
+                {
+                    failure = exception;
+                }
+            });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (failure is not null)
+        {
+            throw failure;
+        }
+    }
+
+    [Fact]
+    public void SyncDomainRuleDevices_RefreshesSortedViewsOnlyWhenDeviceNamesChange()
+    {
+        Exception? failure = null;
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    var app = System.Windows.Application.Current as App ?? new App();
+                    if (app.Resources.Count == 0)
+                    {
+                        app.InitializeComponent();
+                    }
+
+                    var window = new MainWindow();
+                    var now = DateTimeOffset.Parse("2027-01-01T12:00:00Z");
+
+                    DeviceViewModel CreateDevice(string mac, string ip, string name)
+                    {
+                        var snapshot = new DeviceSnapshot(
+                            PhysicalAddress.Parse(mac),
+                            IPAddress.Parse(ip),
+                            name,
+                            now,
+                            now,
+                            0,
+                            0);
+                        var device = new DeviceViewModel(_ => Task.CompletedTask);
+                        device.Initialize(snapshot, null, false, "Online");
+                        device.SetPresence(true);
+                        return device;
+                    }
+
+                    var first = CreateDevice("AABBCCDDEE01", "192.168.31.21", "Alpha");
+                    var second = CreateDevice("AABBCCDDEE02", "192.168.31.22", "Beta");
+                    window.Devices.Add(first);
+                    window.Devices.Add(second);
+                    window.DomainRules.Add(new DomainRuleViewModel(
+                        first.MacKey,
+                        first.DisplayName,
+                        "alpha.example"));
+                    window.DomainRules.Add(new DomainRuleViewModel(
+                        second.MacKey,
+                        second.DisplayName,
+                        "beta.example"));
+                    window.DomainPresetRules.Add(new DomainPresetRuleViewModel(
+                        first.MacKey,
+                        first.DisplayName,
+                        "YouTube",
+                        ["youtube.com"]));
+                    window.DomainPresetRules.Add(new DomainPresetRuleViewModel(
+                        second.MacKey,
+                        second.DisplayName,
+                        "Instagram",
+                        ["instagram.com"]));
+
+                    var sync = typeof(MainWindow).GetMethod(
+                        "SyncDomainRuleDevices",
+                        System.Reflection.BindingFlags.Instance |
+                        System.Reflection.BindingFlags.NonPublic);
+                    Assert.NotNull(sync);
+                    sync.Invoke(window, null);
+
+                    var ruleView = CollectionViewSource.GetDefaultView(window.DomainRules);
+                    var presetView = CollectionViewSource.GetDefaultView(window.DomainPresetRules);
+                    ruleView.Refresh();
+                    presetView.Refresh();
+                    Assert.Equal(
+                        new[] { "Alpha", "Beta" },
+                        ruleView.Cast<DomainRuleViewModel>().Select(rule => rule.DeviceName));
+                    Assert.Equal(
+                        new[] { "Alpha", "Beta" },
+                        presetView.Cast<DomainPresetRuleViewModel>().Select(preset => preset.DeviceName));
+
+                    var ruleResets = 0;
+                    var presetResets = 0;
+                    var selectorChanges = 0;
+                    ruleView.CollectionChanged += (_, args) =>
+                    {
+                        if (args.Action == NotifyCollectionChangedAction.Reset)
+                        {
+                            ruleResets++;
+                        }
+                    };
+                    presetView.CollectionChanged += (_, args) =>
+                    {
+                        if (args.Action == NotifyCollectionChangedAction.Reset)
+                        {
+                            presetResets++;
+                        }
+                    };
+                    window.DomainRuleDevices.CollectionChanged += (_, _) => selectorChanges++;
+
+                    sync.Invoke(window, null);
+                    sync.Invoke(window, null);
+                    Assert.Equal(0, ruleResets);
+                    Assert.Equal(0, presetResets);
+                    Assert.Equal(0, selectorChanges);
+
+                    first.Update(
+                        new DeviceSnapshot(
+                            PhysicalAddress.Parse("AABBCCDDEE01"),
+                            IPAddress.Parse("192.168.31.21"),
+                            "Zulu",
+                            now,
+                            now,
+                            0,
+                            0),
+                        null);
+                    sync.Invoke(window, null);
+
+                    Assert.Equal(1, ruleResets);
+                    Assert.Equal(1, presetResets);
+                    Assert.Equal(0, selectorChanges);
+                    Assert.Equal(
+                        new[] { "Beta", "Zulu" },
+                        ruleView.Cast<DomainRuleViewModel>().Select(rule => rule.DeviceName));
+                    Assert.Equal(
+                        new[] { "Beta", "Zulu" },
+                        presetView.Cast<DomainPresetRuleViewModel>().Select(preset => preset.DeviceName));
+
+                    sync.Invoke(window, null);
+                    Assert.Equal(1, ruleResets);
+                    Assert.Equal(1, presetResets);
+                    Assert.Equal(0, selectorChanges);
+                    Assert.Same(
+                        first,
+                        Assert.IsType<ComboBox>(window.FindName("DomainRuleDeviceSelector")).SelectedItem);
+                    Assert.Same(
+                        first,
+                        Assert.IsType<ComboBox>(window.FindName("DomainPresetDeviceSelector")).SelectedItem);
 
                     window.Close();
                 }

@@ -1594,30 +1594,33 @@ public partial class MainWindow : Window
         var available = Devices
             .Where(device => device.CanControl && device.IsOnline)
             .ToArray();
-        foreach (var stale in DomainRuleDevices
-                     .Where(device => !available.Contains(device))
-                     .ToArray())
-        {
-            DomainRuleDevices.Remove(stale);
-        }
+        DeviceListMembership.Synchronize(DomainRuleDevices, available);
 
+        var availableNamesByMac = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var device in available)
         {
-            if (!DomainRuleDevices.Contains(device))
-            {
-                DomainRuleDevices.Add(device);
-            }
+            availableNamesByMac[device.MacKey] = device.DisplayName;
+        }
 
-            foreach (var rule in DomainRules.Where(rule =>
-                         rule.MacKey.Equals(device.MacKey, StringComparison.OrdinalIgnoreCase)))
+        var domainRulesChanged = false;
+        foreach (var rule in DomainRules)
+        {
+            if (availableNamesByMac.TryGetValue(rule.MacKey, out var deviceName) &&
+                !string.Equals(rule.DeviceName, deviceName, StringComparison.Ordinal))
             {
-                rule.UpdateDeviceName(device.DisplayName);
+                rule.UpdateDeviceName(deviceName);
+                domainRulesChanged = true;
             }
+        }
 
-            foreach (var preset in DomainPresetRules.Where(preset =>
-                         preset.MacKey.Equals(device.MacKey, StringComparison.OrdinalIgnoreCase)))
+        var domainPresetsChanged = false;
+        foreach (var preset in DomainPresetRules)
+        {
+            if (availableNamesByMac.TryGetValue(preset.MacKey, out var deviceName) &&
+                !string.Equals(preset.DeviceName, deviceName, StringComparison.Ordinal))
             {
-                preset.UpdateDeviceName(device.DisplayName);
+                preset.UpdateDeviceName(deviceName);
+                domainPresetsChanged = true;
             }
         }
 
@@ -1631,9 +1634,15 @@ public partial class MainWindow : Window
             DomainPresetDeviceSelector.SelectedIndex = 0;
         }
 
-        CollectionViewSource.GetDefaultView(DomainRuleDevices).Refresh();
-        CollectionViewSource.GetDefaultView(DomainPresetRules).Refresh();
-        CollectionViewSource.GetDefaultView(DomainRules).Refresh();
+        if (domainRulesChanged)
+        {
+            CollectionViewSource.GetDefaultView(DomainRules).Refresh();
+        }
+
+        if (domainPresetsChanged)
+        {
+            CollectionViewSource.GetDefaultView(DomainPresetRules).Refresh();
+        }
     }
 
     private void AdapterSelector_OnSelectionChanged(object sender, SelectionChangedEventArgs eventArgs)
