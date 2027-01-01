@@ -110,6 +110,7 @@ public partial class MainWindow
         SetActiveState(true);
         SetStatus("Demo preview — simulated local traffic; no packets are captured or changed.");
         RefreshDemoDashboard(addSample: false);
+        SyncDevices(DeviceListOrdering.Order(Devices));
         UpdateButtons();
         UpdateEmptyStates();
     }

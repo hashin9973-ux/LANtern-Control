@@ -192,7 +192,11 @@ public sealed class LinuxMainWindowTests
         Assert.True(window.DeviceActivityGroups.Count >= 4);
         Assert.NotEmpty(window.DomainPresetRules);
         Assert.NotEmpty(window.DomainRules);
-        Assert.Equal("Aurora Laptop", window.Devices[0].DisplayName);
+        Assert.Equal(
+            new[] { "Aurora Laptop", "Game Console", "Living Room TV", "Nova Phone", "Gateway" },
+            window.Devices.Select(device => device.DisplayName));
+        Assert.All(window.Devices.Take(4), device => Assert.True(device.IsOnline));
+        Assert.True(window.Devices[^1].IsProtected);
 
         window.Close();
     }

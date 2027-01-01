@@ -443,7 +443,8 @@ public sealed class DeviceViewModelTests
                         string ip,
                         string name,
                         double download,
-                        bool isGateway)
+                        bool isGateway,
+                        bool isOnline = true)
                     {
                         var snapshot = new DeviceSnapshot(
                             PhysicalAddress.Parse(mac),
@@ -459,6 +460,7 @@ public sealed class DeviceViewModelTests
                             null,
                             isGateway,
                             isGateway ? "Gateway — protected" : "Online");
+                        device.SetPresence(isOnline);
                         return device;
                     }
 
@@ -480,14 +482,28 @@ public sealed class DeviceViewModelTests
                         "Phone A",
                         1_000,
                         false);
+                    var offlineTablet = CreateDevice(
+                        "AABBCCDDEE99",
+                        "192.168.31.214",
+                        "Offline Tablet",
+                        0,
+                        false,
+                        isOnline: false);
                     window.Devices.Add(phoneB);
                     window.Devices.Add(gateway);
                     window.Devices.Add(phoneA);
+                    window.Devices.Add(offlineTablet);
 
                     var deviceView = CollectionViewSource.GetDefaultView(window.Devices);
                     deviceView.Refresh();
                     Assert.Equal(
-                        new[] { "Phone A", "Phone B", "Gateway" },
+                        new[] { "Phone A", "Phone B", "Gateway", "Offline Tablet" },
+                        deviceView.Cast<DeviceViewModel>().Select(device => device.DisplayName));
+
+                    phoneB.SetPresence(false);
+                    deviceView.Refresh();
+                    Assert.Equal(
+                        new[] { "Phone A", "Gateway", "Offline Tablet", "Phone B" },
                         deviceView.Cast<DeviceViewModel>().Select(device => device.DisplayName));
 
                     phoneB.Update(
@@ -502,7 +518,7 @@ public sealed class DeviceViewModelTests
                         null);
                     deviceView.Refresh();
                     Assert.Equal(
-                        new[] { "Phone A", "Phone B", "Gateway" },
+                        new[] { "Phone A", "Gateway", "Offline Tablet", "Phone B" },
                         deviceView.Cast<DeviceViewModel>().Select(device => device.DisplayName));
 
                     var topStatus = Assert.IsType<TextBlock>(window.FindName("TopStatusText"));
